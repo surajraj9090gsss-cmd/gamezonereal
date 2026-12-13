@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Apocalyptic City — 3D Car Driving</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#090d10;font-family:Arial,sans-serif;touch-action:none}
+#game{position:fixed;inset:0}canvas{display:block;width:100%;height:100%}
+#hud{position:fixed;inset:0;pointer-events:none;color:#fff;text-shadow:0 2px 5px #000}
+#top{position:absolute;top:14px;left:14px;right:14px;display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.panel{background:#101820c9;border:1px solid #ffffff2c;border-radius:12px;padding:10px 13px;backdrop-filter:blur(6px)}
+#speed{font-size:27px;font-weight:800;line-height:1}#unit{font-size:10px;color:#b7c7cf;letter-spacing:2px}#status{font-size:12px;color:#c7d2d8;max-width:52vw;text-align:right}
+#hint{position:absolute;top:82px;left:50%;transform:translateX(-50%);font-size:12px;color:#dbe4e8;background:#101820a8;padding:7px 11px;border-radius:20px;white-space:nowrap}
+#loading{position:absolute;inset:0;display:grid;place-items:center;background:#080d12;color:#fff;text-align:center;padding:24px;z-index:5}
+#loading strong{font-size:22px}#loadbar{width:min(280px,70vw);height:6px;background:#33404a;border-radius:8px;margin:14px auto;overflow:hidden}#loadfill{height:100%;width:8%;background:#e2a34b;transition:width .2s}
+#error{color:#ffb6a9;max-width:560px;font-size:13px;line-height:1.5}
+#controls{position:fixed;inset:auto 0 18px;display:flex;justify-content:space-between;align-items:end;padding:0 18px;pointer-events:none}
+.cluster{display:flex;gap:10px;pointer-events:auto}.btn{width:68px;height:68px;border-radius:18px;border:1px solid #ffffff66;background:#15212bd9;color:white;font-size:24px;font-weight:bold;box-shadow:0 5px 16px #0008;touch-action:none;user-select:none;-webkit-user-select:none}
+.btn:active,.btn.down{background:#bd7937e8;transform:scale(.96)}#rightControls{display:flex;gap:10px;align-items:end}#gas{height:82px;width:76px;background:#8a4d22e8}#brake{height:68px;width:68px;background:#334c61e8}#steer{display:flex;gap:9px}
+#restart{position:fixed;right:15px;top:76px;pointer-events:auto;border:0;border-radius:9px;padding:8px 11px;background:#17232dcc;color:white;font-weight:bold}
+@media (min-width:850px){#controls{padding:0 32px 24px}.btn{opacity:.78}#hint{top:88px}}
+</style>
+</head>
+<body>
+<div id="game"></div>
+<div id="hud">
+ <div id="top">
+  <div class="panel"><div id="speed">0</div><div id="unit">KM/H</div></div>
+  <div class="panel" id="status">APOCALYPTIC CITY · 3D MAP</div>
+ </div>
+ <div id="hint">WASD / Arrow keys · Mobile: hold controls to drive</div>
+</div>
+<div id="controls">
+ <div id="steer" class="cluster">
+  <button class="btn" data-control="left" aria-label="Steer left">◀</button>
+  <button class="btn" data-control="right" aria-label="Steer right">▶</button>
+ </div>
+ <div id="rightControls" class="cluster">
+  <button class="btn" id="brake" data-control="brake">Ⅱ</button>
+  <button class="btn" id="gas" data-control="gas">▲</button>
+ </div>
+</div>
+<button id="restart">↻ RESET</button>
+<div id="loading"><div><strong>LOADING APOCALYPTIC CITY</strong><div id="loadbar"><div id="loadfill"></div></div><div id="loadmsg">Preparing 3D assets…</div><div id="error"></div></div></div>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+import { GLTFLoader } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js';
+
+const host=document.querySelector('#game'), load=document.querySelector('#loading');
+const fill=document.querySelector('#loadfill'), loadmsg=document.querySelector('#loadmsg'), errorBox=document.querySelector('#error');
+const statusEl=document.querySelector('#status'), speedEl=document.querySelector('#speed');
+const scene=new THREE.Scene(); scene.background=new THREE.Color(0x89949a); scene.fog=new THREE.Fog(0x89949a,90,360);
+const camera=new THREE.PerspectiveCamera(65,innerWidth/innerHeight,.1,1500);
+const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.8)); renderer.setSize(innerWidth,innerHeight); renderer.outputColorSpace=THREE.SRGBColorSpace;
+renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.toneMappingExposure=1.05; host.appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xd9e6f1,0x35302a,2.0));
+const sun=new THREE.DirectionalLight(0xffe0b2,2.2); sun.position.set(-70,130,45); scene.add(sun);
+const fillLight=new THREE.DirectionalLight(0x91a8bd,.7); fillLight.position.set(80,35,-80); scene.add(fillLight);
+
+let city=null, cityGround=0, mapRadius=110;
+const manager=new THREE.LoadingManager();
+manager.onProgress=(url,done,total)=>{fill.style.width=(10+done/Math.max(total,1)*78)+'%';loadmsg.textContent='Loading city textures and geometry…';};
+manager.onError=url=>{errorBox.textContent='Asset could not load: '+url+' — make sure the assets folder stays beside index.html.'};
+const loader=new GLTFLoader(manager);
+loader.load('./assets/scene.gltf',gltf=>{
+ city=gltf.scene;
+ city.updateMatrixWorld(true);
+ let box=new THREE.Box3().setFromObject(city);
+ const size=box.getSize(new THREE.Vector3()), center=box.getCenter(new THREE.Vector3());
+ const maxDim=Math.max(size.x,size.y,size.z)||1;
+ const scale=220/maxDim;
+ city.scale.setScalar(scale);
+ city.position.set(-center.x*scale,-box.min.y*scale,-center.z*scale);
+ city.updateMatrixWorld(true);
+ box=new THREE.Box3().setFromObject(city);
+ cityGround=box.min.y;
+ mapRadius=Math.max(box.getSize(new THREE.Vector3()).x,box.getSize(new THREE.Vector3()).z)/2;
+ scene.add(city);
+ // Slight atmospheric lift without replacing the actual model or its textures.
+ statusEl.textContent='APOCALYPTIC CITY · '+Math.round(mapRadius*2)+'m MAP';
+ createCar();
+ fill.style.width='100%';loadmsg.textContent='City loaded. Start driving!';setTimeout(()=>load.style.display='none',450);
+},xhr=>{if(xhr.total){fill.style.width=(10+78*xhr.loaded/xhr.total)+'%';}},err=>{
+ console.error(err);loadmsg.textContent='Could not load the 3D city.';
+ errorBox.textContent='Run this folder through a local web server (not file://). Check internet for Three.js CDN access. '+(err?.message||'');
+});
+
+let car, wheels=[], velocity=0, heading=0, steer=0, carY=0;
+const keys={gas:false,brake:false,left:false,right:false};
+const clock=new THREE.Clock();
+function createCar(){
+ car=new THREE.Group();
+ const paint=new THREE.MeshStandardMaterial({color:0xb73526,metalness:.55,roughness:.35});
+ const dark=new THREE.MeshStandardMaterial({color:0x111820,metalness:.25,roughness:.6});
+ const glass=new THREE.MeshStandardMaterial({color:0x172d39,metalness:.45,roughness:.18});
+ const body=new THREE.Mesh(new THREE.BoxGeometry(2.05,.62,3.8),paint);body.position.y=.78;car.add(body);
+ const cabin=new THREE.Mesh(new THREE.BoxGeometry(1.55,.72,1.75),glass);cabin.position.set(0,1.35,-.25);car.add(cabin);
+ const hood=new THREE.Mesh(new THREE.BoxGeometry(1.85,.18,1.05),paint);hood.position.set(0,1.05,1.15);car.add(hood);
+ const bumper=new THREE.Mesh(new THREE.BoxGeometry(2.05,.2,.18),dark);bumper.position.set(0,.55,1.93);car.add(bumper);
+ const wheelGeo=new THREE.CylinderGeometry(.43,.43,.28,16);wheelGeo.rotateZ(Math.PI/2);
+ for(const x of [-1.03,1.03])for(const z of [-1.25,1.25]){
+  const w=new THREE.Mesh(wheelGeo,dark);w.position.set(x,.46,z);car.add(w);wheels.push(w);
+ }
+ const headMat=new THREE.MeshBasicMaterial({color:0xffe7a1});
+ for(const x of [-.67,.67]){const l=new THREE.Mesh(new THREE.BoxGeometry(.38,.13,.06),headMat);l.position.set(x,.83,1.94);car.add(l);}
+ car.position.set(0,cityGround,0);scene.add(car);
+ camera.position.set(0,6,-10);camera.lookAt(car.position);
+}
+function resetCar(){if(!car)return;car.position.set(0,cityGround,0);heading=0;velocity=0;car.rotation.y=0;}
+document.querySelector('#restart').addEventListener('click',resetCar);
+function setControl(name,on){keys[name]=on;document.querySelectorAll('[data-control="'+name+'"]').forEach(b=>b.classList.toggle('down',on));}
+document.querySelectorAll('[data-control]').forEach(b=>{
+ const n=b.dataset.control;
+ b.addEventListener('pointerdown',e=>{e.preventDefault();b.setPointerCapture(e.pointerId);setControl(n,true);});
+ for(const ev of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(ev,()=>setControl(n,false));
+});
+addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(k==='w'||k==='arrowup')setControl('gas',true);if(k==='s'||k==='arrowdown')setControl('brake',true);if(k==='a'||k==='arrowleft')setControl('left',true);if(k==='d'||k==='arrowright')setControl('right',true);});
+addEventListener('keyup',e=>{const k=e.key.toLowerCase();if(k==='w'||k==='arrowup')setControl('gas',false);if(k==='s'||k==='arrowdown')setControl('brake',false);if(k==='a'||k==='arrowleft')setControl('left',false);if(k==='d'||k==='arrowright')setControl('right',false);});
+addEventListener('blur',()=>Object.keys(keys).forEach(k=>setControl(k,false)));
+function animate(){
+ requestAnimationFrame(animate);const dt=Math.min(clock.getDelta(),.04);
+ if(car){
+  const accel=keys.gas?19:0, braking=keys.brake;
+  velocity+=accel*dt;
+  if(braking)velocity-=30*dt;else if(!keys.gas)velocity*=Math.pow(.986,dt*60);
+  velocity=THREE.MathUtils.clamp(velocity,-8,48);
+  const steerInput=(keys.left?1:0)-(keys.right?1:0);
+  steer=THREE.MathUtils.damp(steer,steerInput,7,dt);
+  heading+=steer*(.75+Math.abs(velocity)*.035)*Math.sign(velocity||1)*dt;
+  car.rotation.y=heading;
+  const forward=new THREE.Vector3(Math.sin(heading),0,Math.cos(heading));
+  car.position.addScaledVector(forward,velocity*dt);
+  // Keep the player within the imported city map boundary.
+  const dist=Math.hypot(car.position.x,car.position.z);
+  if(dist>mapRadius*.94){car.position.addScaledVector(forward,-velocity*dt);velocity*=.25;}
+  wheels.forEach(w=>w.rotation.x+=velocity*dt*1.8);
+  const camOffset=new THREE.Vector3(-Math.sin(heading)*9,5.1,-Math.cos(heading)*9);
+  const desired=car.position.clone().add(camOffset);
+  camera.position.lerp(desired,1-Math.exp(-5*dt));
+  const look=car.position.clone().add(new THREE.Vector3(0,1.1,0)).addScaledVector(forward,4);
+  camera.lookAt(look);
+  speedEl.textContent=Math.round(Math.abs(velocity)*3.6);
+ }
+ renderer.render(scene,camera);
+}
+animate();
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.8));});
+</script>
+</body></html>
